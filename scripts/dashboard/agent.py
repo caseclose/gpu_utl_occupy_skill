@@ -35,15 +35,24 @@ def rows(path, max_bytes):
         return
 
 
-def snapshot(directory):
+def history(directory):
     now = int(time.time())
     metrics, events = [], []
     for path in sorted(directory.glob("metrics-*.ndjson"))[-2:]:
         metrics.extend(row for row in rows(path, 2000000) if row["t"] >= now - 3600)
     for path in sorted(directory.glob("events-*.ndjson"))[-8:]:
         events.extend(rows(path, 128000))
-    return dict(latest=read(directory / "latest.json"), metrics=metrics, events=events[-250:],
-                config=read(directory / "config.json"), health=read(directory / "health.json"))
+    return dict(metrics=metrics, events=events[-250:])
+
+
+def live(directory):
+    return dict(latest=read(directory / "latest.json"), config=read(directory / "config.json"),
+                health=read(directory / "health.json"))
+
+
+def snapshot(directory):
+    return dict(live(directory), **history(directory))
+
 
 
 def validate(payload):
@@ -87,7 +96,7 @@ def update(directory, payload):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("collect", "snapshot", "update"))
+    parser.add_argument("action", choices=("collect", "snapshot", "live", "history", "update"))
     parser.add_argument("--state", type=Path, default=Path.home() / ".local/state/gpu-occupy/dashboard")
     parser.add_argument("--pulse", type=Path, help="optional compiled pulse executable for control")
     parser.add_argument("--backend", choices=("cuda", "mlu", "npu"), default="cuda")
@@ -118,8 +127,9 @@ def main():
         return
     if args.recover_monitor:
         parser.error("--recover-monitor requires collect")
-    if args.action == "snapshot":
-        result = snapshot(directory)
+    readers = {"snapshot": snapshot, "live": live, "history": history}
+    if args.action in readers:
+        result = readers[args.action](directory)
     else:
         try:
             result = update(directory, json.load(sys.stdin))

@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path[:0] = [str(SCRIPTS / "dashboard")]
-from agent import main, update
+from agent import history, live, main, snapshot, update
 from collector import reconcile_workers
 
 
@@ -29,6 +29,14 @@ class DashboardAgentTests(unittest.TestCase):
 
     def save(self, file, value):
         (self.state / file).write_text(json.dumps(value))
+
+    def test_live_does_not_read_history(self):
+        with patch("agent.rows", side_effect=TimeoutError):
+            self.save("metrics-test.ndjson", {"t": int(time.time())})
+            self.assertEqual(live(self.state)["latest"]["gpus"][0]["uuid"], self.gpu_a)
+        with patch("agent.read", side_effect=TimeoutError):
+            self.assertEqual(len(history(self.state)["metrics"]), 1)
+        self.assertEqual(snapshot(self.state), dict(live(self.state), **history(self.state)))
 
     def request(self, cards, **overrides):
         payload = dict(cards=cards, enabled=True, target=20, revision=1)

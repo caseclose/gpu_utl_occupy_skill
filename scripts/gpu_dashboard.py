@@ -1,6 +1,6 @@
 """Serve a local accelerator dashboard for one or more telemetry sources."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -29,7 +29,13 @@ class Node:
     agent: str = ""
     lock: object = field(default_factory=threading.Lock, repr=False)
 
+    legacy_snapshot: bool = field(default=False, init=False, repr=False)
+
     def call(self, action, payload=None):
+        if self.legacy_snapshot and action == "history":
+            return {}
+        if self.legacy_snapshot and action == "live":
+            action = "snapshot"
         args = [self.agent, action, "--state", self.state]
         if self.ssh:
             cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6",
@@ -37,7 +43,14 @@ class Node:
         else:
             cmd = [sys.executable] + args
         body = b"" if payload is None else json.dumps(payload).encode()
-        output = subprocess.check_output(cmd, input=body, stderr=subprocess.PIPE, timeout=15)
+        try:
+            output = subprocess.check_output(cmd, input=body, stderr=subprocess.PIPE, timeout=15)
+        except subprocess.CalledProcessError as error:
+            if action == "live" and error.returncode == 2 and b"invalid choice" in (error.stderr or b""):
+                result = self.call("snapshot")
+                self.legacy_snapshot = True
+                return result
+            raise
         return json.loads(output)
 
 
@@ -78,22 +91,31 @@ class Backend:
         self.lock = threading.Lock()
         self.stopped = threading.Event()
 
-    def refresh(self, node):
-        # Serialize updates and reads per node to keep revisions in order.
-        with node.lock:
+    def refresh(self, node, action):
+        # Only live reads share the settings lock, to preserve configuration revisions.
+        with node.lock if action == "live" else nullcontext():
             try:
-                result = node.call("snapshot")
-                with self.lock:
-                    self.observed[node.name] = dict(result, name=node.name)
+                result = node.call(action)
             except (ValueError, OSError, subprocess.SubprocessError):
-                with self.lock:
-                    self.observed[node.name]["connection_error"] = "采集源连接失败"
+                if action == "live":
+                    with self.lock:
+                        self.observed[node.name]["connection_error"] = "采集源连接失败"
+                return False
+            with self.lock:
+                self.observed[node.name].update(result)
+                if action == "live":
+                    self.observed[node.name].pop("connection_error", None)
+            return True
+
+    def poll(self, node, action, interval):
+        while not self.stopped.is_set():
+            success = self.refresh(node, action)
+            self.stopped.wait(2 if action == "live" and not success else interval)
 
     def run(self):
-        with ThreadPoolExecutor(max_workers=min(8, len(self.nodes))) as pool:
-            while not self.stopped.is_set():
-                list(pool.map(self.refresh, self.nodes.values()))
-                self.stopped.wait(5)
+        for node in self.nodes.values():
+            for action, interval in (("live", 5), ("history", 10)):
+                threading.Thread(target=self.poll, args=(node, action, interval), daemon=True).start()
 
     def status(self):
         with self.lock:

@@ -19,7 +19,7 @@ description: 在指定 NVIDIA GPU、寒武纪 MLU 或华为昇腾 NPU 上产生�
 - `-f` 表示前台运行，Ctrl+C 仅停止本次实例。后台日志在 `scripts/occupy_gpu.log`；启动命令返回后，查看每张卡的日志确认 worker 已运行。原有 `./kill_occupy` 按脚本名停止进程，不区分后端或卡号。
 - Python 环境须匹配硬件。MLU 需要 PyTorch 和 `torch_mlu`；NPU 需要 CANN、PyTorch 和 `torch_npu`。探测失败时报告具体错误，不要换后端代跑。
 
-用户要持续监控、查设备进程来源或从浏览器控制占卡时，使用 [网页看板](references/dashboard.md)。在目标节点按硬件选择采集后端，在查看端启动本机网页。默认只读。NVIDIA 用 CUDA worker 启用控制，MLU 和 NPU 要先核对监控设备与 PyTorch 逻辑编号的对应关系。
+用户要持续监控、查设备进程来源或从浏览器控制占卡时，使用 [网页看板](references/dashboard.md)。在目标节点按硬件选择采集后端，在查看端启动本机网页。看板独立读取实时状态与历史曲线。节点同时显示过期时，分别核对 SSH 连通性、状态目录读取耗时和样本时间。默认只读。NVIDIA 用 CUDA worker 启用控制，MLU 和 NPU 要先核对监控设备与 PyTorch 逻辑编号的对应关系。
 
 用户要求监控进程被杀后自动恢复时，在设备节点运行 [监控守护程序](references/dashboard.md#自动恢复采集)。它每 15 分钟检查一次，自动恢复采集后保留占卡目标，等用户在网页上重新开启所选卡。
 
